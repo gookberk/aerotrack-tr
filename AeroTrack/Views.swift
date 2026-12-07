@@ -544,9 +544,15 @@ struct FlightFormView: View {
                         LabeledContent("Kalkış", value: airportLabel(draft.origin))
                     }
                     Button {
-                        swap(&draft.origin, &draft.destination)
-                        swap(&draft.terminal, &draft.arrivalTerminal)
-                        swap(&draft.gate, &draft.arrivalGate)
+                        let origin = draft.origin
+                        draft.origin = draft.destination
+                        draft.destination = origin
+                        let terminal = draft.terminal
+                        draft.terminal = draft.arrivalTerminal
+                        draft.arrivalTerminal = terminal
+                        let gate = draft.gate
+                        draft.gate = draft.arrivalGate
+                        draft.arrivalGate = gate
                     } label: {
                         Label("Rotayı ters çevir", systemImage: "arrow.up.arrow.down")
                     }
