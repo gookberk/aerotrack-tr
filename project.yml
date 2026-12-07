@@ -34,6 +34,11 @@ targets:
     dependencies:
       - target: AeroTrackWidgets
         embed: true
+      - sdk: ActivityKit.framework
+      - sdk: MapKit.framework
+      - sdk: CoreLocation.framework
+      - sdk: EventKit.framework
+      - sdk: UserNotifications.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.gokberk.aerotrack
@@ -57,6 +62,10 @@ targets:
         CFBundleDisplayName: AeroTrack Widgets
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    dependencies:
+      - sdk: ActivityKit.framework
+      - sdk: WidgetKit.framework
+      - sdk: AppIntents.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.gokberk.aerotrack.widgets
