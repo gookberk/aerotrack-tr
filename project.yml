@@ -1,0 +1,77 @@
+name: AeroTrack
+options:
+  bundleIdPrefix: com.gokberk
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    DEVELOPMENT_TEAM: ""
+
+targets:
+  AeroTrack:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: AeroTrack
+      - path: Shared
+    info:
+      path: AeroTrack/Info.plist
+      properties:
+        CFBundleDisplayName: AeroTrack TR
+        UILaunchStoryboardName: ""
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        NSSupportsLiveActivities: true
+        NSCalendarsFullAccessUsageDescription: "Takvimdeki uçuşları bulup onayladıklarını eklemek için kullanılır."
+        NSLocationWhenInUseUsageDescription: "Haritada konumunu göstermek için kullanılır."
+    dependencies:
+      - target: AeroTrackWidgets
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.gokberk.aerotrack
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        INFOPLIST_FILE: AeroTrack/Info.plist
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+
+  AeroTrackWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: AeroTrackWidgets
+      - path: Shared
+    info:
+      path: AeroTrackWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: AeroTrack Widgets
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.gokberk.aerotrack.widgets
+        INFOPLIST_FILE: AeroTrackWidgets/Info.plist
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        SKIP_INSTALL: YES
+
+schemes:
+  AeroTrack:
+    build:
+      targets:
+        AeroTrack: all
+    run:
+      config: Release
+    archive:
+      config: Release
