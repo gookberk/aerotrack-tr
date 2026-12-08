@@ -108,3 +108,5 @@ Aynı anda en fazla 3 sideload uygulaması sınırı ve haftalık App ID sınır
   yenilendiğinde görülür. Yerel hatırlatmalar telefonda planlanır.
 - Live Activity en fazla yaklaşık 8 saat aktif kalır (Apple sınırı); uzun beklemelerde yeniden başlatman gerekebilir.
 - Uçuş verilerin telefonda yerel saklanır; AviationStack anahtarın da cihazda tutulur, kimseye gönderilmez.
+
+- Derleme GitHub Actions ile imzasız IPA olarak üretilir.
