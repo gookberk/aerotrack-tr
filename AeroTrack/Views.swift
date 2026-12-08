@@ -1,471 +1,802 @@
 import MapKit
 import SwiftUI
 
-struct ContentView: View {
-    @EnvironmentObject private var store: FlightStore
-    @State private var showingAdd = false
-    @State private var searchText = ""
-    @AppStorage("aerotrack.searchHistory") private var searchHistoryRaw = ""
+// MARK: - Kök
 
-    private var filteredUpcoming: [FlightRecord] {
-        filter(store.upcoming)
-    }
-    private var filteredPast: [FlightRecord] {
-        filter(store.past)
-    }
-    private func filter(_ flights: [FlightRecord]) -> [FlightRecord] {
-        let q = searchText.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return flights }
-        return flights.filter {
-            $0.flightNumber.lowercased().contains(q)
-                || $0.origin.lowercased().contains(q)
-                || $0.destination.lowercased().contains(q)
-        }
-    }
+struct ContentView: View {
+    @State private var selectedTab = 0
 
     var body: some View {
-        TabView {
-            NavigationStack {
-                ZStack {
-                    AppBackground()
-                    List {
-                        if let error = store.lastError {
-                            Section {
-                                Label(error, systemImage: "exclamationmark.triangle")
-                                    .font(.footnote)
-                                    .foregroundStyle(.orange)
-                            }
-                        }
-                        if filteredUpcoming.isEmpty && filteredPast.isEmpty {
-                            Section {
-                                ContentUnavailableView(
-                                    "Henüz uçuş yok",
-                                    systemImage: "airplane",
-                                    description: Text("Sağ üstten uçuş ekle. Varsayılan rota ESB → STR hazır gelir."))
-                            }
-                        }
-                        if !filteredUpcoming.filter({ $0.isFavorite }).isEmpty {
-                            Section("Favoriler") {
-                                ForEach(filteredUpcoming.filter { $0.isFavorite }) { flight in
-                                    FlightRow(flight: flight)
-                                }
-                            }
-                        }
-                        if !filteredUpcoming.isEmpty {
-                            Section("Yaklaşan uçuşlar") {
-                                ForEach(filteredUpcoming) { flight in
-                                    FlightRow(flight: flight)
-                                }
-                                .onDelete { store.delete(at: $0, from: filteredUpcoming) }
-                            }
-                        }
-                        if !filteredPast.isEmpty {
-                            Section("Geçmiş uçuşlar") {
-                                ForEach(filteredPast) { flight in
-                                    FlightRow(flight: flight)
-                                }
-                                .onDelete { store.delete(at: $0, from: filteredPast) }
-                            }
-                        }
-                    }
-                    .scrollContentBackground(.hidden)
-                }
-                .navigationTitle("AeroTrack TR")
-                .searchable(text: $searchText, prompt: "Uçuş no veya havalimanı ara")
-                .onSubmit(of: .search) { rememberSearch() }
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            showingAdd = true
-                        } label: {
-                            Image(systemName: "plus.circle.fill")
-                        }
-                        .accessibilityLabel("Uçuş ekle")
-                    }
-                }
-                .sheet(isPresented: $showingAdd) {
-                    FlightFormView(flight: defaultFlight()) { newFlight in
-                        store.add(newFlight)
-                        NotificationManager.scheduleReminders(for: newFlight)
-                    }
-                }
-            }
-            .tabItem { Label("Uçuşlar", systemImage: "airplane") }
-
-            StatsView()
-                .tabItem { Label("Özet", systemImage: "chart.bar.fill") }
-
+        TabView(selection: $selectedTab) {
+            SearchHomeView()
+                .tabItem { Label("Uçuşlar", systemImage: "airplane") }
+                .tag(0)
+            TrackedView { selectedTab = 0 }
+                .tabItem { Label("Takip", systemImage: "bookmark.fill") }
+                .tag(1)
             SettingsView()
                 .tabItem { Label("Ayarlar", systemImage: "gearshape.fill") }
+                .tag(2)
         }
         .tint(.cyan)
-    }
-
-    private func defaultFlight() -> FlightRecord {
-        var flight = FlightRecord()
-        flight.origin = AirportCatalog.defaultOrigin
-        flight.destination = AirportCatalog.defaultDestination
-        flight.departure = Date().addingTimeInterval(24 * 3600)
-        flight.arrival = flight.departure.addingTimeInterval(3.5 * 3600)
-        flight.date = flight.departure
-        return flight
-    }
-
-    private func rememberSearch() {
-        let q = searchText.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return }
-        var history = searchHistoryRaw.split(separator: "|").map(String.init)
-        history.removeAll { $0.lowercased() == q.lowercased() }
-        history.insert(q, at: 0)
-        searchHistoryRaw = history.prefix(10).joined(separator: "|")
     }
 }
 
 struct AppBackground: View {
     var body: some View {
-        LinearGradient(
-            colors: [Color(red: 0.02, green: 0.05, blue: 0.12), Color(red: 0.05, green: 0.10, blue: 0.22), .black],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing)
-            .ignoresSafeArea()
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.015, green: 0.04, blue: 0.10),
+                    Color(red: 0.04, green: 0.09, blue: 0.20),
+                    Color.black
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing)
+            RadialGradient(
+                colors: [Color.cyan.opacity(0.16), .clear],
+                center: .topTrailing, startRadius: 0, endRadius: 420)
+            RadialGradient(
+                colors: [Color.blue.opacity(0.12), .clear],
+                center: .bottomLeading, startRadius: 0, endRadius: 380)
+        }
+        .ignoresSafeArea()
     }
 }
 
-struct FlightRow: View {
+extension View {
+    func cardStyle(cornerRadius: CGFloat = 24) -> some View {
+        self
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [.white.opacity(0.18), .white.opacity(0.04)],
+                            startPoint: .topLeading, endPoint: .bottomTrailing),
+                        lineWidth: 1))
+            .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
+    }
+}
+
+// MARK: - Biçimlendirme yardımcıları
+
+enum FlightFormat {
+    static func time(_ date: Date, airportCode: String) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "tr_TR")
+        formatter.dateFormat = "HH.mm"
+        if let airport = AirportCatalog.airport(for: airportCode),
+           let timeZone = TimeZone(identifier: airport.timeZone) {
+            formatter.timeZone = timeZone
+        }
+        return formatter.string(from: date)
+    }
+
+    static func dayTitle(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "tr_TR")
+        formatter.dateFormat = "d MMMM EEEE"
+        return formatter.string(from: date)
+    }
+
+    static func duration(from departure: Date, to arrival: Date) -> String {
+        let minutes = max(0, Int(arrival.timeIntervalSince(departure) / 60))
+        return "\(minutes / 60) sa \(minutes % 60) dk"
+    }
+
+    static func statusColor(_ flight: FlightRecord) -> Color {
+        switch flight.status {
+        case .cancelled: return .red
+        case .delayed: return .orange
+        case .enRoute, .departed: return .green
+        case .landed: return .gray
+        case .boarding: return .yellow
+        default: return .cyan
+        }
+    }
+}
+
+struct StatusPill: View {
+    var flight: FlightRecord
+
+    var body: some View {
+        Text(flight.statusText ?? flight.status.rawValue)
+            .font(.caption.bold())
+            .foregroundStyle(FlightFormat.statusColor(flight))
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(FlightFormat.statusColor(flight).opacity(0.16), in: Capsule())
+    }
+}
+
+// MARK: - Ana akış: rota seç, gün seç, uçuşlar gelsin, takip et
+
+enum DayChoice: Equatable {
+    case today
+    case tomorrow
+    case custom
+}
+
+enum AirportTarget: Identifiable {
+    case origin
+    case destination
+    var id: String { self == .origin ? "origin" : "destination" }
+}
+
+struct SearchHomeView: View {
+    @State private var origin = AirportCatalog.defaultOrigin
+    @State private var destination = AirportCatalog.defaultDestination
+    @State private var dayChoice: DayChoice = .today
+    @State private var selectedDate = Date()
+    @State private var pickerTarget: AirportTarget?
+    @State private var showingCalendar = false
+    @State private var swapRotation = 0.0
+
+    @State private var results: [FlightRecord] = []
+    @State private var isLoading = true
+    @State private var errorMessage: String?
+    @State private var reloadToken = 0
+
+    private var searchDay: Date {
+        let calendar = Calendar.current
+        switch dayChoice {
+        case .today: return calendar.startOfDay(for: Date())
+        case .tomorrow:
+            return calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: Date())) ?? Date()
+        case .custom: return calendar.startOfDay(for: selectedDate)
+        }
+    }
+
+    private var searchKey: String {
+        "\(origin)|\(destination)|\(Int(searchDay.timeIntervalSince1970))|\(reloadToken)"
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AppBackground()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        header
+                        routeCard
+                        dayPicker
+                        resultsSection
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+                    .padding(.bottom, 32)
+                }
+                .refreshable { reloadToken += 1 }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "airplane").foregroundStyle(.cyan)
+                        Text("AeroTrack TR").font(.headline)
+                    }
+                }
+            }
+            .sheet(item: $pickerTarget) { target in
+                AirportPickerView(
+                    title: target == .origin ? "Kalkış" : "Varış",
+                    selection: target == .origin ? $origin : $destination)
+            }
+            .sheet(isPresented: $showingCalendar) {
+                calendarSheet
+            }
+            .task(id: searchKey) {
+                await search()
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Nereye uçuyorsun?")
+                .font(.system(size: 34, weight: .bold, design: .rounded))
+            Text("Rotanı ve günü seç, gerçek uçuşlar önüne gelsin.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.top, 8)
+    }
+
+    private var routeCard: some View {
+        HStack(spacing: 0) {
+            airportButton(code: origin, label: "Kalkış") { pickerTarget = .origin }
+            Button {
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) {
+                    swap(&origin, &destination)
+                    swapRotation += 180
+                }
+            } label: {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.headline.bold())
+                    .foregroundStyle(.black)
+                    .frame(width: 46, height: 46)
+                    .background(.cyan, in: Circle())
+                    .rotationEffect(.degrees(swapRotation))
+                    .shadow(color: .cyan.opacity(0.45), radius: 12, y: 4)
+            }
+            .accessibilityLabel("Rotayı ters çevir")
+            airportButton(code: destination, label: "Varış") { pickerTarget = .destination }
+        }
+        .cardStyle(cornerRadius: 28)
+    }
+
+    private func airportButton(code: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Text(label.uppercased())
+                    .font(.caption2.bold())
+                    .foregroundStyle(.secondary)
+                    .tracking(1.2)
+                Text(code)
+                    .font(.system(size: 44, weight: .bold, design: .rounded))
+                    .foregroundStyle(.primary)
+                    .contentTransition(.numericText())
+                Text(AirportCatalog.airport(for: code)?.city ?? "")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(label) havalimanı \(code), değiştirmek için dokun")
+    }
+
+    private var dayPicker: some View {
+        HStack(spacing: 10) {
+            dayButton(title: "Bugün", choice: .today)
+            dayButton(title: "Yarın", choice: .tomorrow)
+            Button {
+                showingCalendar = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar")
+                    if dayChoice == .custom {
+                        Text(selectedDate.formatted(.dateTime.day().month(.abbreviated)))
+                            .font(.subheadline.bold())
+                    }
+                }
+                .frame(minWidth: 52, minHeight: 48)
+                .foregroundStyle(dayChoice == .custom ? .black : .primary)
+                .background(
+                    dayChoice == .custom ? Color.cyan : Color.white.opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .accessibilityLabel("Takvimden gün seç")
+        }
+    }
+
+    private func dayButton(title: String, choice: DayChoice) -> some View {
+        Button {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                dayChoice = choice
+            }
+        } label: {
+            Text(title)
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .foregroundStyle(dayChoice == choice ? .black : .primary)
+                .background(
+                    dayChoice == choice ? Color.cyan : Color.white.opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .accessibilityAddTraits(dayChoice == choice ? .isSelected : [])
+    }
+
+    private var calendarSheet: some View {
+        NavigationStack {
+            VStack {
+                DatePicker(
+                    "Gün seç",
+                    selection: $selectedDate,
+                    in: Date().addingTimeInterval(-7 * 24 * 3600)...Date().addingTimeInterval(180 * 24 * 3600),
+                    displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .padding()
+                Spacer()
+            }
+            .navigationTitle("Gün seç")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Tamam") {
+                        dayChoice = .custom
+                        showingCalendar = false
+                    }
+                    .bold()
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    @ViewBuilder
+    private var resultsSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(origin) → \(destination)")
+                        .font(.title3.bold())
+                    Text(FlightFormat.dayTitle(searchDay))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if !isLoading && errorMessage == nil {
+                    Text("\(results.count) uçuş")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.cyan)
+                }
+            }
+
+            if isLoading {
+                loadingView
+            } else if let errorMessage {
+                errorView(errorMessage)
+            } else if results.isEmpty {
+                emptyView
+            } else {
+                ForEach(results) { flight in
+                    NavigationLink {
+                        FlightDetailView(record: flight)
+                    } label: {
+                        FlightResultCard(flight: flight)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Text("Kaynak: Flightradar24 havalimanı programı. Saatler havalimanı yerel saatidir.")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 2)
+            }
+        }
+        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: results.map(\.id))
+    }
+
+    private var loadingView: some View {
+        VStack(spacing: 14) {
+            ForEach(0..<2, id: \.self) { _ in
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(.white.opacity(0.06))
+                    .frame(height: 132)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .stroke(.white.opacity(0.08), lineWidth: 1))
+            }
+            HStack(spacing: 10) {
+                ProgressView().tint(.cyan)
+                Text("Gerçek uçuşlar aranıyor…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 4)
+        }
+        .accessibilityLabel("Uçuşlar yükleniyor")
+    }
+
+    private func errorView(_ message: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 36))
+                .foregroundStyle(.orange)
+            Text("Uçuş programına ulaşılamadı")
+                .font(.headline)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button {
+                reloadToken += 1
+            } label: {
+                Label("Tekrar dene", systemImage: "arrow.clockwise")
+                    .font(.headline)
+                    .padding(.horizontal, 22).padding(.vertical, 12)
+                    .background(.cyan, in: Capsule())
+                    .foregroundStyle(.black)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .cardStyle()
+    }
+
+    private var emptyView: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "airplane.circle")
+                .font(.system(size: 40))
+                .foregroundStyle(.cyan)
+            Text("Bu rota ve gün için uçuş bulunamadı")
+                .font(.headline)
+                .multilineTextAlignment(.center)
+            Text("Başka bir gün seçmeyi ya da rotayı ters çevirmeyi dene.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .cardStyle()
+    }
+
+    private func search() async {
+        isLoading = true
+        errorMessage = nil
+        do {
+            let found = try await FlightSearchService.flights(
+                origin: origin, destination: destination, day: searchDay)
+            guard !Task.isCancelled else { return }
+            results = found
+        } catch {
+            guard !Task.isCancelled else { return }
+            results = []
+            errorMessage = "Bağlantını kontrol edip tekrar dene. (\(error.localizedDescription))"
+        }
+        isLoading = false
+    }
+}
+
+struct FlightResultCard: View {
     @EnvironmentObject private var store: FlightStore
     var flight: FlightRecord
 
     var body: some View {
-        NavigationLink {
-            FlightDetailView(flightID: flight.id)
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(flight.flightNumber.isEmpty ? "Uçuş" : flight.flightNumber)
-                        .font(.headline)
-                    if flight.isFavorite {
-                        Image(systemName: "star.fill").foregroundStyle(.yellow)
-                    }
-                    Spacer()
-                    Text(flight.status.rawValue)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Text(flight.flightNumber)
+                    .font(.headline.bold())
+                if let airline = flight.airlineName, !airline.isEmpty {
+                    Text(airline)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                if store.isTracked(flight) {
+                    Label("Takipte", systemImage: "bookmark.fill")
                         .font(.caption.bold())
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(.cyan.opacity(0.2), in: Capsule())
+                        .foregroundStyle(.cyan)
                 }
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading) {
-                        Text(flight.origin).font(.title2.bold())
-                        Text(flight.departure.shortTime).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    VStack(spacing: 2) {
-                        Image(systemName: "airplane").foregroundStyle(.cyan)
-                        Text(flight.countdownText).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    VStack(alignment: .trailing) {
-                        Text(flight.destination).font(.title2.bold())
-                        Text(flight.arrival.shortTime).foregroundStyle(.secondary)
-                    }
-                }
-                HStack(spacing: 12) {
-                    Text(flight.departure.formatted(date: .abbreviated, time: .omitted))
-                    if !flight.gate.isEmpty { Label("Kapı \(flight.gate)", systemImage: "door.left.hand.open") }
-                    if !flight.terminal.isEmpty { Label("Terminal \(flight.terminal)", systemImage: "building.2") }
-                    if flight.predictedDelayMinutes > 0 {
-                        Label("+\(flight.predictedDelayMinutes) dk", systemImage: "clock.badge.exclamationmark")
-                            .foregroundStyle(.orange)
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                ProgressView(value: flight.progress)
-                    .tint(.cyan)
+                StatusPill(flight: flight)
             }
-            .padding(.vertical, 6)
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(FlightFormat.time(flight.departure, airportCode: flight.origin))
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                    Text(flight.origin).font(.subheadline.bold()).foregroundStyle(.secondary)
+                }
+                VStack(spacing: 4) {
+                    HStack(spacing: 4) {
+                        Rectangle().fill(.white.opacity(0.18)).frame(height: 1)
+                        Image(systemName: "airplane").font(.caption).foregroundStyle(.cyan)
+                        Rectangle().fill(.white.opacity(0.18)).frame(height: 1)
+                    }
+                    Text(FlightFormat.duration(from: flight.departure, to: flight.arrival))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(FlightFormat.time(flight.arrival, airportCode: flight.destination))
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                    Text(flight.destination).font(.subheadline.bold()).foregroundStyle(.secondary)
+                }
+            }
+            HStack(spacing: 14) {
+                if !flight.gate.isEmpty {
+                    Label("Kapı \(flight.gate)", systemImage: "door.left.hand.open")
+                }
+                if !flight.terminal.isEmpty {
+                    Label("Terminal \(flight.terminal)", systemImage: "building.2")
+                }
+                if flight.delayMinutes >= 15 {
+                    Label("+\(flight.delayMinutes) dk", systemImage: "clock.badge.exclamationmark")
+                        .foregroundStyle(.orange)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.bold())
+                    .foregroundStyle(.tertiary)
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
+        .cardStyle()
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(flight.flightNumber) \(flight.routeText), \(flight.countdownText)")
-        .swipeActions {
-            Button {
-                var updated = flight
-                updated.isFavorite.toggle()
-                store.update(updated)
-            } label: {
-                Label("Favori", systemImage: flight.isFavorite ? "star.slash" : "star")
-            }
-            .tint(.yellow)
-        }
+        .accessibilityLabel(
+            "\(flight.flightNumber) \(flight.origin) \(FlightFormat.time(flight.departure, airportCode: flight.origin)) \(flight.destination) \(FlightFormat.time(flight.arrival, airportCode: flight.destination))")
     }
 }
+
+// MARK: - Uçuş detayı + takip et
 
 struct FlightDetailView: View {
     @EnvironmentObject private var store: FlightStore
     @AppStorage("aerotrack.metricUnits") private var metricUnits = true
-    var flightID: UUID
-    @State private var showingEdit = false
-    @State private var isRefreshing = false
+    @State private var flight: FlightRecord
+    @State private var live: LivePosition?
+    @State private var isRefreshingLive = false
     @State private var originWeather: String?
     @State private var destinationWeather: String?
     @State private var message: String?
+    @State private var trackFeedback = 0
 
-    private var flight: FlightRecord? {
-        store.flights.first { $0.id == flightID }
+    init(record: FlightRecord) {
+        _flight = State(initialValue: record)
     }
+
+    private var tracked: Bool { store.isTracked(flight) }
 
     var body: some View {
         ZStack {
             AppBackground()
-            if let flight {
-                ScrollView {
-                    VStack(spacing: 16) {
-                        headerCard(flight)
-                        mapCard(flight)
-                        liveCard(flight)
-                        detailsCard(flight)
-                        connectionCard(flight)
-                        weatherCard(flight)
-                        actionsCard(flight)
-                        if let message {
-                            Text(message).font(.footnote).foregroundStyle(.secondary)
-                        }
+            ScrollView {
+                VStack(spacing: 16) {
+                    headerCard
+                    trackButton
+                    RouteMapView(flight: flight, live: live, metricUnits: metricUnits)
+                    liveCard
+                    detailsCard
+                    weatherCard
+                    if let message {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
                     }
-                    .padding()
                 }
-            } else {
-                ContentUnavailableView("Uçuş bulunamadı", systemImage: "airplane")
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
             }
         }
-        .navigationTitle(flight?.flightNumber ?? "Uçuş")
+        .navigationTitle(flight.flightNumber)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let flight {
-                ToolbarItem(placement: .primaryAction) {
-                    ShareLink(item: flight.shareText) {
-                        Image(systemName: "square.and.arrow.up")
-                    }
-                    .accessibilityLabel("Uçuşu paylaş")
+            ToolbarItem(placement: .primaryAction) {
+                ShareLink(item: flight.shareText) {
+                    Image(systemName: "square.and.arrow.up")
                 }
-                ToolbarItem(placement: .secondaryAction) {
-                    Button("Düzenle") { showingEdit = true }
-                }
+                .accessibilityLabel("Uçuşu paylaş")
             }
         }
-        .sheet(isPresented: $showingEdit) {
-            if let flight {
-                FlightFormView(flight: flight) { updated in
-                    store.update(updated)
-                    NotificationManager.scheduleReminders(for: updated)
-                }
-            }
-        }
+        .sensoryFeedback(.success, trigger: trackFeedback)
         .task {
+            if let stored = store.flights.first(where: {
+                $0.flightNumber == flight.flightNumber
+                    && abs($0.departure.timeIntervalSince(flight.departure)) < 60
+            }) {
+                flight = stored
+            }
+            live = store.livePositions[flight.id]
             await loadWeather()
         }
     }
 
-    private func headerCard(_ flight: FlightRecord) -> some View {
-        VStack(spacing: 10) {
+    private var headerCard: some View {
+        VStack(spacing: 16) {
             HStack {
-                VStack(alignment: .leading) {
-                    Text(flight.origin).font(.largeTitle.bold())
-                    Text(AirportCatalog.airport(for: flight.origin)?.city ?? "")
-                        .foregroundStyle(.secondary)
-                    Text(flight.departure.shortDateTime).font(.headline)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(flight.flightNumber).font(.headline.bold())
+                    if let airline = flight.airlineName, !airline.isEmpty {
+                        Text(airline).font(.subheadline).foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
-                Image(systemName: "airplane").font(.title).foregroundStyle(.cyan)
+                StatusPill(flight: flight)
+            }
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(flight.origin)
+                        .font(.system(size: 46, weight: .bold, design: .rounded))
+                    Text(AirportCatalog.airport(for: flight.origin)?.city ?? "")
+                        .foregroundStyle(.secondary)
+                    Text(FlightFormat.time(flight.departure, airportCode: flight.origin))
+                        .font(.title3.bold())
+                    if let estimated = flight.estimatedDeparture,
+                       abs(estimated.timeIntervalSince(flight.departure)) >= 60 {
+                        Text("Tahmini \(FlightFormat.time(estimated, airportCode: flight.origin))")
+                            .font(.caption.bold())
+                            .foregroundStyle(.orange)
+                    }
+                }
                 Spacer()
-                VStack(alignment: .trailing) {
-                    Text(flight.destination).font(.largeTitle.bold())
+                VStack(spacing: 6) {
+                    Image(systemName: "airplane")
+                        .font(.title2)
+                        .foregroundStyle(.cyan)
+                    Text(FlightFormat.duration(from: flight.departure, to: flight.arrival))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.top, 14)
+                Spacer()
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(flight.destination)
+                        .font(.system(size: 46, weight: .bold, design: .rounded))
                     Text(AirportCatalog.airport(for: flight.destination)?.city ?? "")
                         .foregroundStyle(.secondary)
-                    Text(flight.arrival.shortDateTime).font(.headline)
+                    Text(FlightFormat.time(flight.arrival, airportCode: flight.destination))
+                        .font(.title3.bold())
+                    if let estimated = flight.estimatedArrival,
+                       abs(estimated.timeIntervalSince(flight.arrival)) >= 60 {
+                        Text("Tahmini \(FlightFormat.time(estimated, airportCode: flight.destination))")
+                            .font(.caption.bold())
+                            .foregroundStyle(.orange)
+                    }
                 }
             }
             ProgressView(value: flight.progress).tint(.cyan)
             HStack {
                 Text(flight.countdownText)
                 Spacer()
-                Text(flight.status.rawValue).bold()
+                Text(FlightFormat.dayTitle(flight.departure))
             }
             .font(.subheadline)
+            .foregroundStyle(.secondary)
         }
-        .cardStyle()
+        .cardStyle(cornerRadius: 28)
     }
 
     @ViewBuilder
-    private func mapCard(_ flight: FlightRecord) -> some View {
-        let origin = AirportCatalog.coordinate(for: flight.origin)
-        let destination = AirportCatalog.coordinate(for: flight.destination)
-        let live = store.livePositions[flight.id]
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Harita").font(.headline)
-            if origin == nil && destination == nil && live == nil {
-                Text("Bu havalimanları için koordinat bulunamadı; harita gösterilemiyor.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            } else {
-                Map(initialPosition: .automatic) {
-                    if let origin {
-                        Marker(flight.origin, systemImage: "airplane.departure", coordinate: origin)
+    private var trackButton: some View {
+        if tracked {
+            VStack(spacing: 10) {
+                Label("Bu uçuşu takip ediyorsun", systemImage: "bookmark.fill")
+                    .font(.headline)
+                    .foregroundStyle(.cyan)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(.cyan.opacity(0.14), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                HStack(spacing: 10) {
+                    Button {
+                        startLiveActivity()
+                    } label: {
+                        Label("Live Activity", systemImage: "waveform.path.ecg")
+                            .frame(maxWidth: .infinity, minHeight: 46)
                     }
-                    if let destination {
-                        Marker(flight.destination, systemImage: "airplane.arrival", coordinate: destination)
+                    .buttonStyle(.bordered)
+                    Button(role: .destructive) {
+                        store.remove(flight)
+                        Task { await LiveActivityManager.end(for: flight) }
+                        message = "Takip bırakıldı."
+                    } label: {
+                        Label("Takibi bırak", systemImage: "bookmark.slash")
+                            .frame(maxWidth: .infinity, minHeight: 46)
                     }
-                    if let origin, let destination {
-                        MapPolyline(coordinates: [origin, destination])
-                            .stroke(.cyan, lineWidth: 3)
-                    }
-                    if let live {
-                        Marker("Uçak", systemImage: "airplane", coordinate: live.coordinate)
-                            .tint(.orange)
-                    }
+                    .buttonStyle(.bordered)
                 }
-                .frame(height: 260)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
             }
-            if let distance = AirportCatalog.distanceKm(from: flight.origin, to: flight.destination) {
-                Text("Mesafe: \(Units.distanceText(km: distance, metric: metricUnits))")
-                    .font(.footnote).foregroundStyle(.secondary)
+        } else {
+            Button {
+                track()
+            } label: {
+                Label("Takip et", systemImage: "bookmark.fill")
+                    .font(.headline.bold())
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .background(
+                        LinearGradient(colors: [.cyan, Color(red: 0.3, green: 0.75, blue: 1)],
+                                       startPoint: .leading, endPoint: .trailing),
+                        in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .shadow(color: .cyan.opacity(0.4), radius: 16, y: 6)
             }
+            .accessibilityHint("Uçuşu kaydeder, hatırlatma ve Live Activity başlatır")
         }
-        .cardStyle()
     }
 
-    private func liveCard(_ flight: FlightRecord) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func track() {
+        store.add(flight)
+        trackFeedback += 1
+        Task {
+            _ = await NotificationManager.requestPermission()
+            NotificationManager.scheduleReminders(for: flight)
+        }
+        startLiveActivity()
+    }
+
+    private func startLiveActivity() {
+        do {
+            try LiveActivityManager.start(for: flight)
+            message = "Takipte. Live Activity Dynamic Island ve kilit ekranında."
+        } catch {
+            message = "Takipte. Live Activity başlatılamadı: \(error.localizedDescription)"
+        }
+    }
+
+    private var liveCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Canlı uçak konumu").font(.headline)
                 Spacer()
                 Button {
-                    Task { await refresh(flight) }
+                    Task { await refreshLive() }
                 } label: {
-                    if isRefreshing {
-                        ProgressView()
+                    if isRefreshingLive {
+                        ProgressView().tint(.cyan)
                     } else {
                         Label("Yenile", systemImage: "arrow.clockwise")
                     }
                 }
-                .disabled(isRefreshing)
+                .disabled(isRefreshingLive)
             }
-            if let live = store.livePositions[flight.id] {
-                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
-                    GridRow { Text("Kaynak"); Text(live.source) }
-                    GridRow { Text("Konum"); Text(String(format: "%.3f, %.3f", live.latitude, live.longitude)) }
-                    GridRow { Text("Hız"); Text(Units.speedText(knots: live.groundSpeedKnots, metric: metricUnits)) }
-                    GridRow { Text("İrtifa"); Text(Units.altitudeText(feet: live.altitudeFeet, metric: metricUnits)) }
+            if let live {
+                Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 7) {
                     GridRow {
-                        Text("Heading")
-                        Text(live.headingDegrees.map { "\(Int($0.rounded()))°" } ?? "—")
+                        Text("Kaynak").foregroundStyle(.secondary)
+                        Text(live.source)
+                    }
+                    GridRow {
+                        Text("Hız").foregroundStyle(.secondary)
+                        Text(Units.speedText(knots: live.groundSpeedKnots, metric: metricUnits))
+                    }
+                    GridRow {
+                        Text("İrtifa").foregroundStyle(.secondary)
+                        Text(Units.altitudeText(feet: live.altitudeFeet, metric: metricUnits))
                     }
                     if let registration = live.registration, !registration.isEmpty {
-                        GridRow { Text("Tescil"); Text(registration) }
+                        GridRow {
+                            Text("Tescil").foregroundStyle(.secondary)
+                            Text(registration)
+                        }
                     }
                     if let type = live.aircraftType, !type.isEmpty {
-                        GridRow { Text("Tip"); Text(type) }
+                        GridRow {
+                            Text("Tip").foregroundStyle(.secondary)
+                            Text(type)
+                        }
                     }
-                    GridRow { Text("Güncelleme"); Text(live.fetchedAt.shortTime) }
+                    GridRow {
+                        Text("Güncelleme").foregroundStyle(.secondary)
+                        Text(live.fetchedAt.shortTime)
+                    }
                 }
                 .font(.subheadline)
             } else {
-                Text("Henüz canlı konum yok. Uçak havadayken Yenile'ye bas; ücretsiz ADS-B ağlarında görünürse burada çıkar. Veri yoksa sahte konum gösterilmez.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                Text("Uçak havadayken Yenile'ye bas; ücretsiz ADS-B ağlarında görünürse konumu haritada çıkar. Veri yoksa sahte konum gösterilmez.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
         .cardStyle()
     }
 
-    private func detailsCard(_ flight: FlightRecord) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private var detailsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
             Text("Detaylar").font(.headline)
-            detailRow("Terminal / Kapı", value: "\(flight.terminal.isEmpty ? "—" : flight.terminal) / \(flight.gate.isEmpty ? "—" : flight.gate)")
-            detailRow("Varış terminal / kapı", value: "\(flight.arrivalTerminal.isEmpty ? "—" : flight.arrivalTerminal) / \(flight.arrivalGate.isEmpty ? "—" : flight.arrivalGate)")
+            detailRow("Kalkış terminal / kapı",
+                      value: "\(flight.terminal.isEmpty ? "—" : flight.terminal) / \(flight.gate.isEmpty ? "—" : flight.gate)")
+            detailRow("Varış terminal / kapı",
+                      value: "\(flight.arrivalTerminal.isEmpty ? "—" : flight.arrivalTerminal) / \(flight.arrivalGate.isEmpty ? "—" : flight.arrivalGate)")
             detailRow("Bagaj bandı", value: flight.baggage.isEmpty ? "—" : flight.baggage)
-            detailRow("Koltuk", value: flight.seat.isEmpty ? "—" : flight.seat)
-            detailRow("PNR notu", value: flight.pnrNote.isEmpty ? "—" : flight.pnrNote)
-            detailRow("Gelen uçak", value: flight.inboundFlightNumber.isEmpty ? "—" : flight.inboundFlightNumber)
-            detailRow("Kayıtlı gecikme", value: "\(flight.delayMinutes) dk")
-            detailRow("Tahmini gecikme", value: "\(flight.predictedDelayMinutes) dk")
-            if !flight.aircraftType.isEmpty { detailRow("Uçak tipi", value: flight.aircraftType) }
-            if !flight.registration.isEmpty { detailRow("Tescil", value: flight.registration) }
-            if !flight.notes.isEmpty { detailRow("Not", value: flight.notes) }
-            Text("Kapı/terminal bilgisi ücretsiz kaynaklarda her zaman bulunmayabilir. Ayarlar'dan kendi ücretsiz AviationStack anahtarını girersen uygulama denemeye çalışır; bilgi gelmezse alan boş kalır.")
-                .font(.caption).foregroundStyle(.secondary)
+            if flight.delayMinutes > 0 {
+                detailRow("Gecikme", value: "\(flight.delayMinutes) dk")
+            }
+            if !flight.aircraftType.isEmpty {
+                detailRow("Uçak tipi", value: flight.aircraftType)
+            }
+            if !flight.registration.isEmpty {
+                detailRow("Tescil", value: flight.registration)
+            }
+            if let source = flight.sourceName {
+                detailRow("Kaynak", value: source)
+            }
         }
         .cardStyle()
     }
 
-    @ViewBuilder
-    private func connectionCard(_ flight: FlightRecord) -> some View {
-        let next = store.flights
-            .filter { $0.id != flight.id && $0.departure > flight.arrival && $0.origin == flight.destination }
-            .sorted { $0.departure < $1.departure }
-            .first
-        if let next {
-            let minutes = Int(next.departure.timeIntervalSince(flight.arrival) / 60)
-            VStack(alignment: .leading, spacing: 6) {
-                Label("Aktarma", systemImage: "arrow.triangle.swap").font(.headline)
-                Text("Sonraki uçuş \(next.flightNumber) \(next.routeText), aktarma süresi \(minutes) dk.")
-                if minutes < 90 {
-                    Text("Aktarma dar görünüyor; gecikme olursa risk artar.")
-                        .foregroundStyle(.orange)
-                } else {
-                    Text("Aktarma süresi rahat görünüyor.")
-                        .foregroundStyle(.green)
-                }
-            }
-            .font(.subheadline)
-            .cardStyle()
-        }
-    }
-
-    private func weatherCard(_ flight: FlightRecord) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private var weatherCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
             Text("Havalimanı hava durumu").font(.headline)
-            detailRow(flight.origin, value: originWeather ?? "Yükleniyor veya veri yok")
-            detailRow(flight.destination, value: destinationWeather ?? "Yükleniyor veya veri yok")
+            detailRow(flight.origin, value: originWeather ?? "Veri yok")
+            detailRow(flight.destination, value: destinationWeather ?? "Veri yok")
             Text("Kaynak: Open-Meteo (ücretsiz, anahtarsız).")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        .cardStyle()
-    }
-
-    private func actionsCard(_ flight: FlightRecord) -> some View {
-        VStack(spacing: 10) {
-            Button {
-                Task {
-                    _ = await NotificationManager.requestPermission()
-                    NotificationManager.scheduleReminders(for: flight)
-                    message = "Hatırlatmalar planlandı."
-                }
-            } label: {
-                Label("Bildirimleri ayarla", systemImage: "bell.badge")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-
-            Button {
-                do {
-                    try LiveActivityManager.start(for: flight)
-                    message = "Live Activity başlatıldı. Dynamic Island ve kilit ekranında görünecek."
-                } catch {
-                    message = error.localizedDescription
-                }
-            } label: {
-                Label("Live Activity başlat", systemImage: "waveform.path.ecg")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-
-            HStack {
-                Button("Live Activity güncelle") {
-                    Task { await LiveActivityManager.update(for: flight) }
-                }
-                .buttonStyle(.bordered)
-                Button("Bitir", role: .destructive) {
-                    Task { await LiveActivityManager.end(for: flight) }
-                }
-                .buttonStyle(.bordered)
-            }
+                .font(.caption)
+                .foregroundStyle(.tertiary)
         }
         .cardStyle()
     }
@@ -479,137 +810,250 @@ struct FlightDetailView: View {
         .font(.subheadline)
     }
 
-    private func refresh(_ flight: FlightRecord) async {
-        isRefreshing = true
-        await store.refreshLivePosition(for: flight)
-        await store.refreshGateInfo(for: flight)
-        if let updated = store.flights.first(where: { $0.id == flight.id }) {
-            await LiveActivityManager.update(for: updated)
+    private func refreshLive() async {
+        isRefreshingLive = true
+        do {
+            let position = try await ADSBService.fetch(callsign: flight.effectiveCallsign)
+            live = position
+            store.livePositions[flight.id] = position
+            message = nil
+        } catch {
+            message = "Canlı konum alınamadı: \(error.localizedDescription)"
         }
-        isRefreshing = false
+        isRefreshingLive = false
     }
 
     private func loadWeather() async {
-        guard let flight else { return }
         originWeather = (try? await WeatherService.fetch(airportCode: flight.origin))?.summary
         destinationWeather = (try? await WeatherService.fetch(airportCode: flight.destination))?.summary
     }
 }
 
-extension View {
-    func cardStyle() -> some View {
-        self
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 20))
-            .overlay(
-                RoundedRectangle(cornerRadius: 20)
-                    .stroke(.white.opacity(0.10), lineWidth: 1))
+// MARK: - Rota haritası
+
+struct RouteMapView: View {
+    var flight: FlightRecord
+    var live: LivePosition?
+    var metricUnits: Bool
+    @State private var cameraPosition: MapCameraPosition = .automatic
+
+    private var originCoordinate: CLLocationCoordinate2D? {
+        AirportCatalog.coordinate(for: flight.origin)
     }
-}
-
-// MARK: - Uçuş formu + havalimanı seçici
-
-struct FlightFormView: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var draft: FlightRecord
-    var onSave: (FlightRecord) -> Void
-
-    init(flight: FlightRecord, onSave: @escaping (FlightRecord) -> Void) {
-        _draft = State(initialValue: flight)
-        self.onSave = onSave
+    private var destinationCoordinate: CLLocationCoordinate2D? {
+        AirportCatalog.coordinate(for: flight.destination)
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Uçuş") {
-                    TextField("Uçuş no (örn. TK1587)", text: $draft.flightNumber)
-                        .textInputAutocapitalization(.characters)
-                    TextField("ADS-B callsign (örn. THY1587, isteğe bağlı)", text: $draft.callsign)
-                        .textInputAutocapitalization(.characters)
-                    DatePicker("Kalkış", selection: $draft.departure)
-                    DatePicker("Varış", selection: $draft.arrival)
-                    Picker("Durum", selection: $draft.status) {
-                        ForEach(FlightStatus.allCases, id: \.self) { status in
-                            Text(status.rawValue).tag(status)
+        VStack(alignment: .leading, spacing: 0) {
+            if let origin = originCoordinate, let destination = destinationCoordinate {
+                ZStack(alignment: .bottomLeading) {
+                    Map(position: $cameraPosition) {
+                        MapPolyline(coordinates: arcPoints(from: origin, to: destination))
+                            .stroke(
+                                LinearGradient(colors: [.cyan, .blue],
+                                               startPoint: .leading, endPoint: .trailing),
+                                style: StrokeStyle(lineWidth: 3.5, lineCap: .round, dash: [1, 7]))
+                        Annotation(flight.origin, coordinate: origin) {
+                            airportPin(code: flight.origin, color: .cyan)
+                        }
+                        Annotation(flight.destination, coordinate: destination) {
+                            airportPin(code: flight.destination, color: .orange)
+                        }
+                        if let live {
+                            Annotation("Uçak", coordinate: live.coordinate) {
+                                ZStack {
+                                    Circle().fill(.orange).frame(width: 38, height: 38)
+                                        .shadow(color: .orange.opacity(0.6), radius: 10)
+                                    Image(systemName: "airplane")
+                                        .font(.headline.bold())
+                                        .foregroundStyle(.black)
+                                        .rotationEffect(.degrees((live.headingDegrees ?? 90) - 90))
+                                }
+                            }
                         }
                     }
-                }
-
-                Section("Rota") {
-                    NavigationLink {
-                        AirportPickerView(title: "Kalkış havalimanı", selection: $draft.origin)
-                    } label: {
-                        LabeledContent("Kalkış", value: airportLabel(draft.origin))
+                    .mapStyle(.standard(elevation: .realistic, emphasis: .muted,
+                                        pointsOfInterest: .excludingAll, showsTraffic: false))
+                    .mapControls {
+                        MapCompass()
+                        MapScaleView()
                     }
-                    Button {
-                        let origin = draft.origin
-                        draft.origin = draft.destination
-                        draft.destination = origin
-                        let terminal = draft.terminal
-                        draft.terminal = draft.arrivalTerminal
-                        draft.arrivalTerminal = terminal
-                        let gate = draft.gate
-                        draft.gate = draft.arrivalGate
-                        draft.arrivalGate = gate
-                    } label: {
-                        Label("Rotayı ters çevir", systemImage: "arrow.up.arrow.down")
+                    .frame(height: 330)
+
+                    HStack(spacing: 8) {
+                        if let distance = AirportCatalog.distanceKm(
+                            from: flight.origin, to: flight.destination) {
+                            chip(icon: "point.topleft.down.to.point.bottomright.curvepath",
+                                 text: Units.distanceText(km: distance, metric: metricUnits))
+                        }
+                        chip(icon: "clock",
+                             text: FlightFormat.duration(from: flight.departure, to: flight.arrival))
+                        if live != nil {
+                            chip(icon: "dot.radiowaves.left.and.right", text: "Canlı")
+                        }
                     }
-                    NavigationLink {
-                        AirportPickerView(title: "Varış havalimanı", selection: $draft.destination)
-                    } label: {
-                        LabeledContent("Varış", value: airportLabel(draft.destination))
-                    }
+                    .padding(14)
                 }
-
-                Section("Kapı ve koltuk") {
-                    TextField("Kalkış terminali", text: $draft.terminal)
-                    TextField("Kalkış kapısı", text: $draft.gate)
-                    TextField("Varış terminali", text: $draft.arrivalTerminal)
-                    TextField("Varış kapısı", text: $draft.arrivalGate)
-                    TextField("Bagaj bandı", text: $draft.baggage)
-                    TextField("Koltuk", text: $draft.seat)
-                    TextField("PNR notu", text: $draft.pnrNote)
-                }
-
-                Section("Gelen uçak ve gecikme") {
-                    TextField("Gelen uçuş no", text: $draft.inboundFlightNumber)
-                        .textInputAutocapitalization(.characters)
-                    Stepper("Kayıtlı gecikme: \(draft.delayMinutes) dk", value: $draft.delayMinutes, in: 0...1440, step: 5)
-                    TextField("Uçak tipi", text: $draft.aircraftType)
-                    TextField("Tescil", text: $draft.registration)
-                }
-
-                Section("Diğer") {
-                    Toggle("Favori", isOn: $draft.isFavorite)
-                    TextField("Not", text: $draft.notes, axis: .vertical)
-                }
+            } else {
+                Text("Bu havalimanları için koordinat bulunamadı; harita gösterilemiyor.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(18)
             }
-            .navigationTitle("Uçuş")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Vazgeç") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Kaydet") {
-                        draft.date = draft.departure
-                        onSave(draft)
-                        dismiss()
-                    }
-                    .disabled(draft.flightNumber.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .stroke(.white.opacity(0.14), lineWidth: 1))
+        .shadow(color: .black.opacity(0.4), radius: 20, y: 12)
+        .onAppear { fitCamera() }
+        .onChange(of: live?.fetchedAt) { _, _ in fitCamera() }
+        .accessibilityLabel("Rota haritası \(flight.routeText)")
+    }
+
+    private func airportPin(code: String, color: Color) -> some View {
+        VStack(spacing: 3) {
+            Text(code)
+                .font(.caption.bold())
+                .foregroundStyle(.black)
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .background(color, in: Capsule())
+                .shadow(color: color.opacity(0.55), radius: 8, y: 3)
+            Circle().fill(color).frame(width: 9, height: 9)
+                .overlay(Circle().stroke(.black.opacity(0.35), lineWidth: 1))
         }
     }
 
-    private func airportLabel(_ code: String) -> String {
-        if let airport = AirportCatalog.airport(for: code) {
-            return "\(airport.code) · \(airport.city)"
+    private func chip(icon: String, text: String) -> some View {
+        Label(text, systemImage: icon)
+            .font(.caption.bold())
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(.black.opacity(0.55), in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 1))
+    }
+
+    private func fitCamera() {
+        guard let origin = originCoordinate, let destination = destinationCoordinate else { return }
+        var points = [origin, destination]
+        if let live { points.append(live.coordinate) }
+        let latitudes = points.map(\.latitude)
+        let longitudes = points.map(\.longitude)
+        let center = CLLocationCoordinate2D(
+            latitude: (latitudes.min()! + latitudes.max()!) / 2,
+            longitude: (longitudes.min()! + longitudes.max()!) / 2)
+        let span = MKCoordinateSpan(
+            latitudeDelta: max(3.5, (latitudes.max()! - latitudes.min()!) * 1.7),
+            longitudeDelta: max(3.5, (longitudes.max()! - longitudes.min()!) * 1.7))
+        withAnimation(.easeInOut(duration: 0.7)) {
+            cameraPosition = .region(MKCoordinateRegion(center: center, span: span))
         }
-        return code.isEmpty ? "Seç" : code
+    }
+
+    /// Büyük daire yayı: iki nokta arasında küre üzerinde ara noktalar.
+    private func arcPoints(
+        from start: CLLocationCoordinate2D, to end: CLLocationCoordinate2D
+    ) -> [CLLocationCoordinate2D] {
+        func vector(_ coordinate: CLLocationCoordinate2D) -> (x: Double, y: Double, z: Double) {
+            let lat = coordinate.latitude * .pi / 180
+            let lon = coordinate.longitude * .pi / 180
+            return (cos(lat) * cos(lon), cos(lat) * sin(lon), sin(lat))
+        }
+        let a = vector(start)
+        let b = vector(end)
+        let dot = min(1, max(-1, a.x * b.x + a.y * b.y + a.z * b.z))
+        let angle = acos(dot)
+        guard angle > 0.0001 else { return [start, end] }
+        let steps = 72
+        return (0...steps).map { step in
+            let t = Double(step) / Double(steps)
+            let scaleA = sin((1 - t) * angle) / sin(angle)
+            let scaleB = sin(t * angle) / sin(angle)
+            let x = scaleA * a.x + scaleB * b.x
+            let y = scaleA * a.y + scaleB * b.y
+            let z = scaleA * a.z + scaleB * b.z
+            return CLLocationCoordinate2D(
+                latitude: atan2(z, sqrt(x * x + y * y)) * 180 / .pi,
+                longitude: atan2(y, x) * 180 / .pi)
+        }
     }
 }
+
+// MARK: - Takip edilen uçuşlar
+
+struct TrackedView: View {
+    @EnvironmentObject private var store: FlightStore
+    var onFindFlights: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AppBackground()
+                if store.flights.isEmpty {
+                    VStack(spacing: 14) {
+                        Image(systemName: "bookmark")
+                            .font(.system(size: 42))
+                            .foregroundStyle(.cyan)
+                        Text("Henüz takip ettiğin uçuş yok")
+                            .font(.headline)
+                        Text("Uçuşlar sekmesinden rota ve gün seçip bir uçuşu takip et.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Button {
+                            onFindFlights()
+                        } label: {
+                            Label("Uçuş bul", systemImage: "airplane")
+                                .font(.headline.bold())
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 24).padding(.vertical, 13)
+                                .background(.cyan, in: Capsule())
+                        }
+                    }
+                    .padding(28)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            if !store.upcoming.isEmpty {
+                                Text("Yaklaşan").font(.title3.bold())
+                                ForEach(store.upcoming) { flight in
+                                    trackedRow(flight)
+                                }
+                            }
+                            if !store.past.isEmpty {
+                                Text("Geçmiş").font(.title3.bold()).padding(.top, 8)
+                                ForEach(store.past) { flight in
+                                    trackedRow(flight)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 16)
+                    }
+                }
+            }
+            .navigationTitle("Takip")
+        }
+    }
+
+    private func trackedRow(_ flight: FlightRecord) -> some View {
+        NavigationLink {
+            FlightDetailView(record: flight)
+        } label: {
+            FlightResultCard(flight: flight)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(role: .destructive) {
+                store.remove(flight)
+            } label: {
+                Label("Takibi bırak", systemImage: "bookmark.slash")
+            }
+        }
+    }
+}
+
+// MARK: - Havalimanı seçici
 
 struct AirportPickerView: View {
     @Environment(\.dismiss) private var dismiss
@@ -618,158 +1062,81 @@ struct AirportPickerView: View {
     @State private var query = ""
 
     var body: some View {
-        List(AirportCatalog.search(query)) { airport in
-            Button {
-                selection = airport.code
-                dismiss()
-            } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(airport.code) · \(airport.city)")
-                            .font(.headline)
-                            .foregroundStyle(.primary)
-                        Text("\(airport.name) · \(airport.country) · \(airport.timeZone)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if selection == airport.code {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.cyan)
-                    }
-                }
-            }
-            .accessibilityLabel("\(airport.code) \(airport.city) \(airport.country)")
-        }
-        .navigationTitle(title)
-        .searchable(text: $query, prompt: "Kod, şehir, ülke veya havalimanı ara")
-    }
-}
-
-// MARK: - Özet / istatistik
-
-struct StatsView: View {
-    @EnvironmentObject private var store: FlightStore
-    @AppStorage("aerotrack.metricUnits") private var metricUnits = true
-
-    var body: some View {
         NavigationStack {
             ZStack {
                 AppBackground()
-                ScrollView {
-                    VStack(spacing: 16) {
-                        let flights = store.flights
-                        let airports = Set(flights.flatMap { [$0.origin, $0.destination] }.filter { !$0.isEmpty })
-                        let totalKm = flights.compactMap {
-                            AirportCatalog.distanceKm(from: $0.origin, to: $0.destination)
-                        }.reduce(0, +)
-                        let delayed = flights.filter { $0.delayMinutes > 0 }.count
-
-                        statCard("Toplam uçuş", value: "\(flights.count)", icon: "airplane")
-                        statCard("Ziyaret edilen havalimanı", value: "\(airports.count)", icon: "mappin.and.ellipse")
-                        statCard("Toplam mesafe", value: Units.distanceText(km: totalKm, metric: metricUnits), icon: "point.topleft.down.to.point.bottomright.curvepath")
-                        statCard("Gecikmeli uçuş", value: "\(delayed)", icon: "clock.badge.exclamationmark")
-                        statCard("Favori uçuş", value: "\(flights.filter { $0.isFavorite }.count)", icon: "star.fill")
-
-                        if flights.isEmpty {
-                            Text("Uçuş ekledikçe özetin burada oluşur.")
-                                .foregroundStyle(.secondary)
+                List(AirportCatalog.search(query)) { airport in
+                    Button {
+                        selection = airport.code
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 14) {
+                            Text(airport.code)
+                                .font(.system(size: 22, weight: .bold, design: .rounded))
+                                .frame(width: 72, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(airport.city).font(.headline)
+                                Text("\(airport.name) · \(airport.country)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            if selection == airport.code {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(.cyan)
+                                    .font(.title3)
+                            }
                         }
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
                     }
-                    .padding()
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.white.opacity(0.04))
+                    .accessibilityLabel("\(airport.code) \(airport.city) \(airport.country)")
+                }
+                .scrollContentBackground(.hidden)
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "Kod, şehir veya havalimanı ara")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Vazgeç") { dismiss() }
                 }
             }
-            .navigationTitle("Özet")
         }
-    }
-
-    private func statCard(_ title: String, value: String, icon: String) -> some View {
-        HStack {
-            Image(systemName: icon).font(.title2).foregroundStyle(.cyan)
-            Text(title)
-            Spacer()
-            Text(value).font(.title3.bold())
-        }
-        .cardStyle()
-        .accessibilityElement(children: .combine)
     }
 }
 
 // MARK: - Ayarlar
 
 struct SettingsView: View {
-    @EnvironmentObject private var store: FlightStore
-    @AppStorage("aerotrack.aviationStackKey") private var aviationStackKey = ""
     @AppStorage("aerotrack.metricUnits") private var metricUnits = true
-    @AppStorage("aerotrack.searchHistory") private var searchHistoryRaw = ""
-    @State private var calendarMessage: String?
-    @State private var candidates: [FlightRecord] = []
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Birimler") {
-                    Toggle("Metrik birimler (km, m, km/sa)", isOn: $metricUnits)
-                }
-
-                Section("Kapı bilgisi (isteğe bağlı)") {
-                    SecureField("AviationStack ücretsiz API anahtarı", text: $aviationStackKey)
-                    Text("Anahtar girmezsen uygulama yine çalışır; kapı/terminal alanlarını elle doldurursun. Ücretsiz anahtar kotaları sınırlıdır ve kapı bilgisi her uçuşta bulunmayabilir.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-
-                Section("Takvim") {
-                    Button("Takvimde uçuş ara") {
-                        Task {
-                            do {
-                                candidates = try await CalendarImport.findFlightCandidates()
-                                calendarMessage = candidates.isEmpty
-                                    ? "Takvimde uçuş adayı bulunamadı."
-                                    : "\(candidates.count) aday bulundu; eklemek istediklerini seç."
-                            } catch {
-                                calendarMessage = error.localizedDescription
-                            }
-                        }
+            ZStack {
+                AppBackground()
+                Form {
+                    Section("Birimler") {
+                        Toggle("Metrik birimler (km, m, km/sa)", isOn: $metricUnits)
                     }
-                    if let calendarMessage {
-                        Text(calendarMessage).font(.footnote).foregroundStyle(.secondary)
+                    Section("Veri kaynakları") {
+                        Label("Uçuş programı: Flightradar24 havalimanı panosu", systemImage: "list.bullet.rectangle")
+                        Label("Canlı konum: adsb.lol / airplanes.live (ADS-B)", systemImage: "dot.radiowaves.left.and.right")
+                        Label("Hava durumu: Open-Meteo", systemImage: "cloud.sun")
+                        Text("Hepsi ücretsiz ve anahtarsızdır. Veri yoksa uygulama sahte bilgi göstermez; boş durumu açıkça yazar.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
-                    ForEach(candidates) { candidate in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(candidate.flightNumber).bold()
-                                Text(candidate.departure.shortDateTime)
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("Ekle") {
-                                var flight = candidate
-                                if flight.origin.isEmpty { flight.origin = AirportCatalog.defaultOrigin }
-                                if flight.destination.isEmpty { flight.destination = AirportCatalog.defaultDestination }
-                                store.add(flight)
-                                candidates.removeAll { $0.id == candidate.id }
-                            }
-                        }
+                    Section("Widget") {
+                        Text("Ana ekran widget'ı, ücretsiz imzalama kısıtı nedeniyle uygulama verisini otomatik okuyamaz; widget'ı düzenleyip uçuş bilgilerini girersin. Live Activity ve Dynamic Island otomatik çalışır.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                 }
-
-                Section("Arama geçmişi") {
-                    let history = searchHistoryRaw.split(separator: "|").map(String.init)
-                    if history.isEmpty {
-                        Text("Henüz arama yok.").foregroundStyle(.secondary)
-                    } else {
-                        ForEach(history, id: \.self) { item in
-                            Text(item)
-                        }
-                        Button("Geçmişi temizle", role: .destructive) {
-                            searchHistoryRaw = ""
-                        }
-                    }
-                }
-
-                Section("Veri kaynakları") {
-                    Text("Canlı konum: adsb.lol / airplanes.live (ücretsiz ADS-B). Hava durumu: Open-Meteo. Havalimanları: gömülü çevrimdışı açık veri listesi. Hiçbir ücretli servis zorunlu değildir.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
+                .scrollContentBackground(.hidden)
             }
             .navigationTitle("Ayarlar")
         }

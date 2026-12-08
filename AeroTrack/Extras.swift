@@ -1,4 +1,3 @@
-import EventKit
 import Foundation
 
 // MARK: - Ücretsiz hava durumu (Open-Meteo, anahtar gerekmez)
@@ -58,40 +57,6 @@ enum WeatherService {
             temperature: decoded.current.temperature2m,
             windKmh: decoded.current.windSpeed10m,
             weatherCode: decoded.current.weatherCode)
-    }
-}
-
-// MARK: - Takvimden uçuş adayı bulma (izin kullanıcıdan)
-
-enum CalendarImport {
-    /// Yaklaşan takvim etkinliklerinde uçuş numarasına benzeyen desen arar.
-    /// Hiçbir şey otomatik eklenmez; kullanıcı onaylarsa uçuş oluşturulur.
-    static func findFlightCandidates() async throws -> [FlightRecord] {
-        let store = EKEventStore()
-        let granted = try await store.requestFullAccessToEvents()
-        guard granted else { throw ServiceError.notFound("Takvim izni verilmedi") }
-        let start = Date()
-        let end = Date().addingTimeInterval(180 * 24 * 3600)
-        let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
-        let events = store.events(matching: predicate)
-        let pattern = #"\b[A-Z]{2}\s?\d{1,4}\b"#
-        let regex = try NSRegularExpression(pattern: pattern)
-
-        var results: [FlightRecord] = []
-        for event in events {
-            let text = [event.title ?? "", event.notes ?? "", event.location ?? ""].joined(separator: " ")
-            let range = NSRange(text.startIndex..., in: text)
-            guard let match = regex.firstMatch(in: text, range: range),
-                  let matchRange = Range(match.range, in: text) else { continue }
-            var flight = FlightRecord()
-            flight.flightNumber = String(text[matchRange]).replacingOccurrences(of: " ", with: "")
-            flight.date = event.startDate
-            flight.departure = event.startDate
-            flight.arrival = event.endDate
-            flight.notes = "Takvimden içe aktarıldı: \(event.title ?? "")"
-            results.append(flight)
-        }
-        return results
     }
 }
 

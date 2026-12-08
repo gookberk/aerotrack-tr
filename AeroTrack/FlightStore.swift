@@ -25,8 +25,30 @@ final class FlightStore: ObservableObject {
             .sorted { $0.departure > $1.departure }
     }
 
+    /// Yalnızca gerçek uçuş kaynağından gelen uçuşlar takip edilir.
+    /// Aynı uçuş iki kez eklenmez; mevcut kayıt güncellenir.
     func add(_ flight: FlightRecord) {
-        flights.append(flight)
+        if let index = flights.firstIndex(where: { isSameFlight($0, flight) }) {
+            var updated = flight
+            updated.id = flights[index].id
+            updated.isFavorite = flights[index].isFavorite
+            flights[index] = updated
+        } else {
+            flights.append(flight)
+        }
+    }
+
+    func isTracked(_ flight: FlightRecord) -> Bool {
+        flights.contains { isSameFlight($0, flight) }
+    }
+
+    func remove(_ flight: FlightRecord) {
+        flights.removeAll { isSameFlight($0, flight) }
+    }
+
+    private func isSameFlight(_ a: FlightRecord, _ b: FlightRecord) -> Bool {
+        a.flightNumber.uppercased() == b.flightNumber.uppercased()
+            && abs(a.departure.timeIntervalSince(b.departure)) < 60
     }
 
     func update(_ flight: FlightRecord) {
@@ -46,28 +68,6 @@ final class FlightStore: ObservableObject {
             lastError = nil
         } catch {
             lastError = "Canlı konum alınamadı: \(error.localizedDescription)"
-        }
-    }
-
-    /// Kullanıcının kendi ücretsiz AviationStack anahtarı varsa kapı/terminal/gecikme
-    /// bilgilerini dener. Anahtar yoksa sessizce atlanır; sahte veri yazılmaz.
-    func refreshGateInfo(for flight: FlightRecord) async {
-        let key = UserDefaults.standard.string(forKey: "aerotrack.aviationStackKey") ?? ""
-        guard !key.isEmpty else { return }
-        do {
-            if let info = try await AviationStackService.fetch(flightIATA: flight.flightNumber, apiKey: key) {
-                var updated = flight
-                if !info.departureGate.isEmpty { updated.gate = info.departureGate }
-                if !info.departureTerminal.isEmpty { updated.terminal = info.departureTerminal }
-                if !info.arrivalGate.isEmpty { updated.arrivalGate = info.arrivalGate }
-                if !info.arrivalTerminal.isEmpty { updated.arrivalTerminal = info.arrivalTerminal }
-                if !info.baggage.isEmpty { updated.baggage = info.baggage }
-                if let delay = info.delayMinutes { updated.delayMinutes = delay }
-                if let status = info.status { updated.status = status }
-                update(updated)
-            }
-        } catch {
-            lastError = "Kapı bilgisi alınamadı: \(error.localizedDescription)"
         }
     }
 

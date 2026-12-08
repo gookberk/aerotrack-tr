@@ -36,6 +36,12 @@ struct FlightRecord: Identifiable, Codable, Hashable {
     var registration: String = ""
     var notes: String = ""
     var isFavorite: Bool = false
+    // Gerçek uçuş kaynağından gelen ek alanlar (eski kayıtlarla uyum için opsiyonel)
+    var airlineName: String?
+    var statusText: String?
+    var estimatedDeparture: Date?
+    var estimatedArrival: Date?
+    var sourceName: String?
 
     var routeText: String {
         let o = origin.isEmpty ? "—" : origin.uppercased()
