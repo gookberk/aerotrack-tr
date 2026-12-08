@@ -432,7 +432,13 @@ struct SearchHomeView: View {
             let found = try await FlightSearchService.flights(
                 origin: origin, destination: destination, day: searchDay)
             guard !Task.isCancelled else { return }
-            results = found
+            if dayChoice == .today {
+                // Bugün listesinde çoktan bitmiş uçuşları gösterme.
+                let cutoff = Date().addingTimeInterval(-2 * 3600)
+                results = found.filter { $0.departure >= cutoff || $0.arrival >= Date() }
+            } else {
+                results = found
+            }
         } catch {
             guard !Task.isCancelled else { return }
             results = []
